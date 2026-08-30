@@ -94,6 +94,8 @@ final class ChatModel: ObservableObject {
 
     let engine: PocketEngine
     private let goalActivity = GoalActivityCoordinator()
+    private let sessionActivity = SessionActivityCoordinator()
+    private let approvalNotifier = ApprovalNotifier()
 
     private var session: ChatSession?
     private var sessionSettings: ChatSettings?
@@ -232,6 +234,7 @@ final class ChatModel: ObservableObject {
         canRetry = false
         goal = nil
         Task { await goalActivity.end() }
+        Task { await sessionActivity.begin(phase: .thinking, model: modelLabel(for: settings)) }
         do {
             guard let session = try await activeSession(
                 for: settings,
@@ -263,6 +266,7 @@ final class ChatModel: ObservableObject {
         defer { finishOperation(generation: generation) }
 
         canRetry = false
+        Task { await sessionActivity.begin(phase: .thinking, model: activityModelLabel) }
         do {
             try await session.retry(
                 delegate: GenerationChatBridge(
@@ -296,6 +300,7 @@ final class ChatModel: ObservableObject {
     ) async {
         guard let generation = claimOperation() else { return }
         defer { finishOperation(generation: generation) }
+        Task { await sessionActivity.begin(phase: .thinking, model: modelLabel(for: settings)) }
         do {
             guard let session = try await activeSession(
                 for: settings,
@@ -325,6 +330,7 @@ final class ChatModel: ObservableObject {
               let generation = claimOperation(session: session)
         else { return }
         defer { finishOperation(generation: generation) }
+        Task { await sessionActivity.begin(phase: .thinking, model: activityModelLabel) }
         do {
             let result = try await session.resumeGoal(
                 chatDelegate: GenerationChatBridge(model: self, generation: transcriptGeneration),
@@ -371,14 +377,25 @@ final class ChatModel: ObservableObject {
     func receiveGoalSnapshot(_ snapshot: GoalSnapshot, generation: UInt64? = nil) {
         guard acceptsTranscriptCallback(generation: generation) else { return }
         goal = snapshot
-        Task { await goalActivity.update(snapshot) }
+        Task { await goalActivity.update(snapshot, model: activityModelLabel) }
     }
 
     private func receiveGoalResult(_ result: GoalRunResult, generation: UInt64) {
         guard acceptsTranscriptCallback(generation: generation) else { return }
         goal = result.snapshot
-        Task { await goalActivity.apply(result) }
+        Task { await goalActivity.apply(result, model: activityModelLabel) }
         if let message = result.errorMessage { appendError(message, generation: generation) }
+    }
+
+    /// Model label surfaced by the Live Activities: the configured model
+    /// when one is set, the backend name otherwise.
+    private var activityModelLabel: String {
+        guard let settings = sessionSettings else { return "Coven Pocket" }
+        return modelLabel(for: settings)
+    }
+
+    private func modelLabel(for settings: ChatSettings) -> String {
+        settings.model.isEmpty ? settings.backend.label : settings.model
     }
 
     /// Discard the session and transcript (e.g. after changing settings).
@@ -400,9 +417,12 @@ final class ChatModel: ObservableObject {
         canRetry = false
         goal = nil
         Task { await goalActivity.end() }
+        Task { await sessionActivity.end() }
         // Dropping unanswered responders denies their tool calls.
         pendingApproval = nil
         approvalQueue = []
+        ApprovalResponseCenter.shared.discardAll()
+        Task { await approvalNotifier.cancelAll() }
     }
 
     /// Reuse the live session when settings and workspace are unchanged;
@@ -591,6 +611,7 @@ final class ChatModel: ObservableObject {
         activeOperationGeneration = nil
         activeOperationSession = nil
         isBusy = false
+        Task { await sessionActivity.end() }
     }
 
     @discardableResult
@@ -674,6 +695,7 @@ final class ChatModel: ObservableObject {
             inputSummary: Self.summarizeToolInput(name: name, json: inputJson)
         )
         items.append(ChatItem(kind: .tool, text: name, tool: info))
+        Task { await sessionActivity.update(phase: .runningTool) }
     }
 
     func endTool(
@@ -687,6 +709,7 @@ final class ChatModel: ObservableObject {
         items[index].tool?.result = result
         items[index].tool?.isError = isError
         items[index].tool?.isRunning = false
+        Task { await sessionActivity.update(phase: .thinking) }
     }
 
     func appendStatus(_ message: String, generation: UInt64? = nil) {
@@ -720,6 +743,16 @@ final class ChatModel: ObservableObject {
             pendingApproval = approval
         } else {
             approvalQueue.append(approval)
+        }
+        Task { await sessionActivity.update(phase: .awaitingApproval) }
+        let requestID = approval.id
+        ApprovalResponseCenter.shared.register(requestID: requestID) { [weak self] decision in
+            self?.resolveRemoteApproval(requestID: requestID, decision: decision)
+        }
+        Task {
+            await approvalNotifier.post(
+                ApprovalAlertComposer.content(for: approval.request, permissionMode: permissionMode)
+            )
         }
     }
 
@@ -821,9 +854,27 @@ final class ChatModel: ObservableObject {
 
     /// Deliver the user's decision and dismiss the sheet.
     func respond(to approval: PendingApproval, decision: ChatPermissionDecision) {
+        ApprovalResponseCenter.shared.discard(requestID: approval.id)
         approval.responder.respond(decision: decision)
         if pendingApproval?.id == approval.id {
             pendingApproval = nil
+        }
+        approvalQueue.removeAll { $0.id == approval.id }
+        Task { await approvalNotifier.cancel(requestID: approval.id) }
+        Task {
+            await sessionActivity.update(
+                phase: approvalQueue.isEmpty ? .thinking : .awaitingApproval
+            )
+        }
+    }
+
+    /// Notification-action path: resolve whichever surface holds the
+    /// request, or nothing when the process has since relaunched.
+    private func resolveRemoteApproval(requestID: UInt64, decision: ChatPermissionDecision) {
+        if let shown = pendingApproval, shown.id == requestID {
+            respond(to: shown, decision: decision)
+        } else if let queued = approvalQueue.first(where: { $0.id == requestID }) {
+            respond(to: queued, decision: decision)
         }
     }
 
