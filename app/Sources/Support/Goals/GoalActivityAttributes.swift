@@ -8,6 +8,8 @@ struct GoalActivityAttributes: ActivityAttributes {
         let maxTurns: UInt32
         let tokensUsed: UInt64
         let tokenBudget: UInt64?
+        let elapsedSeconds: UInt64
+        let model: String
     }
 
 }

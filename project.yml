@@ -63,6 +63,7 @@ targets:
     sources:
       - path: app/GoalWidgets
       - path: app/Sources/Support/Goals/GoalActivityAttributes.swift
+      - path: app/Sources/Support/Sessions/SessionActivityAttributes.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: ai.opencoven.pocket.goal-widgets

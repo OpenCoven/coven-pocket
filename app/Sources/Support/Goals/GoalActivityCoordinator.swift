@@ -5,9 +5,9 @@ import Foundation
 final class GoalActivityCoordinator {
     private var activity: Activity<GoalActivityAttributes>?
 
-    func update(_ snapshot: GoalSnapshot) async {
+    func update(_ snapshot: GoalSnapshot, model: String) async {
         let attributes = GoalActivityAttributes()
-        let content = ActivityContent(state: state(for: snapshot), staleDate: nil)
+        let content = ActivityContent(state: state(for: snapshot, model: model), staleDate: nil)
         do {
             if let activity {
                 await activity.update(content)
@@ -20,10 +20,10 @@ final class GoalActivityCoordinator {
         }
     }
 
-    func apply(_ result: GoalRunResult) async {
+    func apply(_ result: GoalRunResult, model: String) async {
         if let snapshot = result.snapshot,
            snapshot.status == .active || snapshot.status == .paused {
-            await update(snapshot)
+            await update(snapshot, model: model)
         } else {
             await end()
         }
@@ -35,13 +35,15 @@ final class GoalActivityCoordinator {
         self.activity = nil
     }
 
-    private func state(for snapshot: GoalSnapshot) -> GoalActivityAttributes.ContentState {
+    private func state(for snapshot: GoalSnapshot, model: String) -> GoalActivityAttributes.ContentState {
         GoalActivityAttributes.ContentState(
             status: String(describing: snapshot.status).lowercased(),
             turnsUsed: snapshot.turnsUsed,
             maxTurns: snapshot.maxTurns,
             tokensUsed: snapshot.tokensUsed,
-            tokenBudget: snapshot.tokenBudget
+            tokenBudget: snapshot.tokenBudget,
+            elapsedSeconds: snapshot.elapsedSeconds,
+            model: model
         )
     }
 }

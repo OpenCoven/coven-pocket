@@ -13,6 +13,7 @@ struct CovenPocketAppDependencies {
 @main
 struct CovenPocketApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var router = AppRouter.shared
     @StateObject private var rootWindowState: RootWindowState
     let rootWindowFactory: RootWindowFactory
