@@ -1,5 +1,7 @@
 # Coven Pocket
 
+<img src="https://raw.githubusercontent.com/OpenCoven/.github/93d44fab673718401cf8374d1a579813c163db1b/profile/assets/readme-kit/workspace.svg" width="100%" alt="" />
+
 **Coven Code in your pocket.** An iOS client for the [OpenCoven](https://opencoven.ai)
 agentic coding ecosystem, built on the same Rust engine as
 [coven-code](https://github.com/OpenCoven/coven-code).
